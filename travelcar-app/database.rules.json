@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "tripTracking": {
+      "$token": {
+        ".read": "auth != null && $token.matches(/^[a-f0-9]{64}$/)",
+        "driver": {
+          ".write": "auth != null && $token.matches(/^[a-f0-9]{64}$/) && (!newData.exists() || (newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('updatedAt').isNumber()))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['lat', 'lng', 'accuracyMeters', 'updatedAt']) && newData.child('accuracyMeters').isNumber() && newData.child('accuracyMeters').val() >= 0 && (!newData.child('speedKmh').exists() || newData.child('speedKmh').isNumber() || newData.child('speedKmh').val() == null))"
+        },
+        "customer": {
+          ".write": "auth != null && $token.matches(/^[a-f0-9]{64}$/) && (!newData.exists() || (newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('updatedAt').isNumber()))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['lat', 'lng', 'accuracyMeters', 'updatedAt']) && newData.child('accuracyMeters').isNumber() && newData.child('accuracyMeters').val() >= 0 && (!newData.child('speedKmh').exists() || newData.child('speedKmh').isNumber() || newData.child('speedKmh').val() == null))"
+        }
+      }
+    }
+  }
+}

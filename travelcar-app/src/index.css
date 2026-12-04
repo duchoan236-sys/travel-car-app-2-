@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  min-width: 320px;
+  background: #020617;
+  color: #e2e8f0;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  line-height: 1.5;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.shadow-xs {
+  box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.06);
+}
+
+.phone-screen {
+  border: 1px solid rgb(148 163 184 / 0.24);
+  box-shadow: 0 14px 40px rgb(15 23 42 / 0.1);
+}
+
+.phone-status-bar {
+  background: linear-gradient(180deg, rgb(2 6 23 / 0.95), rgb(2 6 23 / 0.6) 72%, transparent);
+  color: #fff;
+  text-shadow: 0 1px 5px rgb(0 0 0 / 0.45);
+}
+
+.travel-shell {
+  isolation: isolate;
+}
+
+.travel-content {
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}
+
+.travel-nav-surface {
+  border-radius: 9999px;
+}
+
+.travel-demo-stage > .text-\[11px\] {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 499px) {
+  .travel-header {
+    padding-top: calc(0.75rem + env(safe-area-inset-top));
+  }
+
+  .auth-shell {
+    padding-top: 0;
+  }
+
+  .auth-hero {
+    padding-top: calc(1.25rem + env(safe-area-inset-top));
+  }
+}
