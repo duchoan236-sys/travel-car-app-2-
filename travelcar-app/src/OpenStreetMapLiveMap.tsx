@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import L from 'leaflet';
+import { Map, NavigationControl, type Map as MapLibreMap, type Marker } from 'maplibre-gl';
 import { LocateFixed } from 'lucide-react';
-import 'leaflet/dist/leaflet.css';
 import type { LivePosition } from './firebaseTracking';
 import { parseOsrmRoute } from './osrm';
+import { OSM_RASTER_STYLE, createMapMarker, fitMapBounds } from './mapLibre';
 
 export interface MapStop {
   id: string;
@@ -32,9 +32,8 @@ export default function OpenStreetMapLiveMap({
   showDriverMarker = true,
 }: OpenStreetMapLiveMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const routeLayerRef = useRef<L.Polyline | null>(null);
-  const markersRef = useRef(new Map<string, L.CircleMarker>());
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const markersRef = useRef(new Map<string, Marker>());
   const componentMountedRef = useRef(true);
   const [loading, setLoading] = useState(true);
   const [mapReady, setMapReady] = useState(false);
@@ -59,27 +58,26 @@ export default function OpenStreetMapLiveMap({
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
-    let map: L.Map | null = null;
+    let map: MapLibreMap | null = null;
     let invalidateTimer: number | undefined;
     try {
-      map = L.map(containerRef.current, {
-        center: [driverPosition.lat, driverPosition.lng],
+      map = new Map({
+        container: containerRef.current,
+        style: OSM_RASTER_STYLE,
+        center: [driverPosition.lng, driverPosition.lat],
         zoom: 10,
+        attributionControl: true,
       });
       mapRef.current = map;
-      const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
-      }).addTo(map);
-      tileLayer.on('tileerror', () => {
+      map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
+      map.on('error', () => {
         setTileError('Không thể tải một số ô bản đồ nền OpenStreetMap.');
       });
       setMapError('');
       setTileError('');
       setMapReady(true);
       setLoading(false);
-      invalidateTimer = window.setTimeout(() => map?.invalidateSize(), 0);
+      invalidateTimer = window.setTimeout(() => map?.resize(), 0);
     } catch (error) {
       map?.remove();
       mapRef.current = null;
@@ -92,7 +90,6 @@ export default function OpenStreetMapLiveMap({
       map?.remove();
       mapRef.current = null;
       markersRef.current.clear();
-      routeLayerRef.current = null;
     };
   }, []);
 
@@ -122,7 +119,7 @@ export default function OpenStreetMapLiveMap({
           updatedAt: Date.now(),
         };
         setCurrentCustomerPosition(position);
-        mapRef.current?.setView([lat, lng], 16);
+        mapRef.current?.flyTo({ center: [lng, lat], zoom: 16 });
         setLocationMessage('Đã cập nhật vị trí trên bản đồ này. Bấm “Chia sẻ GPS của tôi” phía trên để người khác thấy.');
         setLocating(false);
       },
@@ -146,8 +143,8 @@ export default function OpenStreetMapLiveMap({
     if (!mapReady || !map) return undefined;
     let cancelled = false;
 
-    if (routeLayerRef.current) map.removeLayer(routeLayerRef.current);
-    routeLayerRef.current = null;
+    if (map.getLayer('route-line')) map.removeLayer('route-line');
+    if (map.getSource('route-source')) map.removeSource('route-source');
     setRouteError('');
 
     if (stops.length < 2) {
@@ -159,12 +156,28 @@ export default function OpenStreetMapLiveMap({
       return undefined;
     }
 
-    const straightLine = L.polyline(
-      stops.map((stop) => [stop.lat, stop.lng] as L.LatLngTuple),
-      { color: '#0284c7', weight: 4, dashArray: '8 8', opacity: 0.8 }
-    ).addTo(map);
-    routeLayerRef.current = straightLine;
-    map.fitBounds(straightLine.getBounds(), { padding: [36, 36] });
+    const straightCoordinates = stops.map((stop) => [stop.lng, stop.lat]);
+    const setRouteLine = (coordinates: number[][], dashed = false) => {
+      if (map.getLayer('route-line')) map.removeLayer('route-line');
+      if (map.getSource('route-source')) map.removeSource('route-source');
+      map.addSource('route-source', {
+        type: 'geojson',
+        data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } },
+      });
+      map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: 'route-source',
+        paint: {
+          'line-color': '#0284c7',
+          'line-width': dashed ? 4 : 5,
+          'line-opacity': 0.9,
+          ...(dashed ? { 'line-dasharray': [2, 2] } : {}),
+        },
+      });
+    };
+    setRouteLine(straightCoordinates, true);
+    fitMapBounds(map, stops.map((stop) => [stop.lng, stop.lat] as [number, number]));
 
     const coordinates = stops.map((stop) => `${stop.lng},${stop.lat}`).join(';');
     const url = `https://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=false`;
@@ -176,13 +189,8 @@ export default function OpenStreetMapLiveMap({
         const route = parseOsrmRoute(await response.json());
         if (!route) throw new Error('Dịch vụ định tuyến không trả về tuyến đường hợp lệ.');
         if (cancelled) return;
-        map.removeLayer(straightLine);
-        const routeLine = L.polyline(
-          route.coordinates.map(([lng, lat]) => [lat, lng] as L.LatLngTuple),
-          { color: '#0284c7', weight: 5, opacity: 0.9 }
-        ).addTo(map);
-        routeLayerRef.current = routeLine;
-        map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+        setRouteLine(route.coordinates.map(([lng, lat]) => [lng, lat]));
+        fitMapBounds(map, route.coordinates.map(([lng, lat]) => [lng, lat] as [number, number]));
         setRouteError('');
       } catch (error) {
         if (!cancelled && !controller.signal.aborted) {
@@ -197,7 +205,8 @@ export default function OpenStreetMapLiveMap({
     return () => {
       cancelled = true;
       controller.abort();
-      if (map.hasLayer(straightLine)) map.removeLayer(straightLine);
+      if (map.getLayer('route-line')) map.removeLayer('route-line');
+      if (map.getSource('route-source')) map.removeSource('route-source');
     };
   }, [mapReady, stops]);
 
@@ -211,19 +220,11 @@ export default function OpenStreetMapLiveMap({
       activeKeys.add(key);
       let marker = markersRef.current.get(key);
       if (!marker) {
-        marker = L.circleMarker([lat, lng], {
-          radius: 9,
-          color: '#ffffff',
-          weight: 3,
-          fillColor: color,
-          fillOpacity: 1,
-        }).addTo(map);
-        marker.bindTooltip(title);
+        marker = createMapMarker(map, lng, lat, title, color);
         markersRef.current.set(key, marker);
       } else {
-        marker.setLatLng([lat, lng]);
-        marker.setTooltipContent(title);
-        marker.setStyle({ fillColor: color });
+        marker.setLngLat([lng, lat]);
+        marker.getPopup()?.setText(title);
       }
     };
 
@@ -239,7 +240,7 @@ export default function OpenStreetMapLiveMap({
 
     markersRef.current.forEach((marker, key) => {
       if (!activeKeys.has(key)) {
-        map.removeLayer(marker);
+        marker.remove();
         markersRef.current.delete(key);
       }
     });

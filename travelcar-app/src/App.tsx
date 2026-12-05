@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import { Map, type Map as MapLibreMap } from 'maplibre-gl';
+import { OSM_RASTER_STYLE, createMapMarker, fitMapBounds } from './mapLibre';
 import { isFirebaseTrackingConfigured } from './trackingConfig';
 import type { LivePosition, TripPositions } from './firebaseTracking';
 import OpenStreetMapLocationPicker, { type SelectedMapLocation } from './OpenStreetMapLocationPicker';
@@ -2190,10 +2190,10 @@ function PlaceDetailSheet({ place, added, canCancel, onAdd, onRemove, onClose, p
   );
 }
 
-// Bản đồ chỉ đường nội bộ từ vị trí tài xế tới địa điểm đối tác (Leaflet + OSM)
+// Bản đồ chỉ đường nội bộ từ vị trí tài xế tới địa điểm đối tác (MapLibre + OSM)
 function PlaceNavMap({ from, to, placeName, onArrived, onClose }) {
   const mapEl = React.useRef<HTMLDivElement | null>(null);
-  const mapRef = React.useRef<L.Map | null>(null);
+  const mapRef = React.useRef<MapLibreMap | null>(null);
   const [ready, setReady] = useState(false);
   const [routeKm, setRouteKm] = useState<number | null>(null);
   const [mapError, setMapError] = useState('');
@@ -2205,39 +2205,43 @@ function PlaceNavMap({ from, to, placeName, onArrived, onClose }) {
 
   useEffect(() => {
     if (!mapEl.current) return undefined;
-    let map: L.Map | null = null;
+    let map: MapLibreMap | null = null;
     let controller: AbortController | null = null;
     try {
-      map = L.map(mapEl.current, { zoomControl: false }).setView([from.lat, from.lng], 12);
+      map = new Map({
+        container: mapEl.current,
+        style: OSM_RASTER_STYLE,
+        center: [from.lng, from.lat],
+        zoom: 12,
+        attributionControl: true,
+      });
       mapRef.current = map;
-      const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
-      }).addTo(map);
-      tiles.on('tileerror', () => {
+      map.on('error', () => {
         setTileError('Không thể tải một số ô bản đồ nền OpenStreetMap.');
       });
-      L.circleMarker([from.lat, from.lng], {
-        radius: 9,
-        color: '#fff',
-        weight: 3,
-        fillColor: '#16a34a',
-        fillOpacity: 1,
-      }).addTo(map).bindTooltip('Xe của bạn');
-      L.circleMarker([to.lat, to.lng], {
-        radius: 10,
-        color: '#fff',
-        weight: 3,
-        fillColor: '#ea580c',
-        fillOpacity: 1,
-      }).addTo(map).bindTooltip(placeName);
-      const straight = L.polyline([[from.lat, from.lng], [to.lat, to.lng]], {
-        color: '#0284c7',
-        weight: 4,
-        dashArray: '8 8',
-      }).addTo(map);
-      map.fitBounds(straight.getBounds(), { padding: [40, 40] });
+      createMapMarker(map, from.lng, from.lat, 'Xe của bạn', '#16a34a');
+      createMapMarker(map, to.lng, to.lat, placeName, '#ea580c');
+      const setLine = (coordinates: number[][], dashed = false) => {
+        if (map?.getLayer('nav-route-line')) map.removeLayer('nav-route-line');
+        if (map?.getSource('nav-route-source')) map.removeSource('nav-route-source');
+        map?.addSource('nav-route-source', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } },
+        });
+        map?.addLayer({
+          id: 'nav-route-line',
+          type: 'line',
+          source: 'nav-route-source',
+          paint: {
+            'line-color': '#0284c7',
+            'line-width': dashed ? 4 : 5,
+            'line-opacity': 0.9,
+            ...(dashed ? { 'line-dasharray': [2, 2] } : {}),
+          },
+        });
+      };
+      setLine([[from.lng, from.lat], [to.lng, to.lat]], true);
+      fitMapBounds(map, [[from.lng, from.lat], [to.lng, to.lat]]);
       setMapError('');
       setTileError('');
       setRouteError('');
@@ -2253,12 +2257,9 @@ function PlaceNavMap({ from, to, placeName, onArrived, onClose }) {
           const route = parseOsrmRoute(await response.json());
           if (!route) throw new Error('Dịch vụ định tuyến không trả về tuyến đường hợp lệ.');
           if (controller?.signal.aborted || !map) return;
-          map.removeLayer(straight);
-          const line = L.polyline(
-            route.coordinates.map(([lng, lat]) => [lat, lng] as L.LatLngTuple),
-            { color: '#0284c7', weight: 5 }
-          ).addTo(map);
-          map.fitBounds(line.getBounds(), { padding: [40, 40] });
+          const routeCoordinates = route.coordinates.map(([lng, lat]) => [lng, lat] as [number, number]);
+          setLine(routeCoordinates);
+          fitMapBounds(map, routeCoordinates);
           setRouteKm(route.distance / 1000);
           setRouteError('');
         } catch (error) {
@@ -3488,7 +3489,9 @@ function App() {
   };
 
   // Quản lý Đội xe đa dạng của Nhà xe
-  const [partnerDrivers, setPartnerDrivers] = useState(PARTNER_DRIVERS_SEED);
+  const [partnerDrivers, setPartnerDrivers] = useState(
+    PARTNER_DRIVERS_SEED.map((driver) => ({ ...driver, licensePhoto: '' }))
+  );
   const [partnerFleet, setPartnerFleet] = useState(
     INITIAL_PARTNER_FLEET.map((v) => {
       const drv = PARTNER_DRIVERS_SEED.find((d) => d.name === v.driverAssigned);
@@ -4255,6 +4258,17 @@ function App() {
     }
   };
 
+  const handleDriverLicensePhotoUpload = async (file) => {
+    if (!file) return;
+    setSheetError('');
+    try {
+      const photo = await compressVehiclePhoto(file);
+      setDriverDraft({ licensePhoto: photo });
+    } catch (error) {
+      setSheetError(error instanceof Error ? error.message : 'Không thể tải ảnh bằng lái lên.');
+    }
+  };
+
   const handleSaveVehicle = () => {
     const d = vehicleSheet.draft;
     const plate = d.licensePlate.trim().toUpperCase();
@@ -4276,8 +4290,8 @@ function App() {
     if (!licenseCovers(drv.licenseClass, seats)) {
       return fail(`Xe ${seats} chỗ cần bằng hạng ${requiredLicenseClass(seats)} trở lên (${drv.name} đang có hạng ${drv.licenseClass}).`);
     }
-    const other = partnerFleet.find((v) => v.driverId === drv.id && v.id !== d.id);
-    if (other) return fail(`${drv.name} đang được gán cho xe ${other.licensePlate}. Hãy đổi tài xế ở xe đó trước.`);
+    const assignedVehicles = partnerFleet.filter((v) => v.driverId === drv.id && v.id !== d.id);
+    if (assignedVehicles.length >= 3) return fail(`${drv.name} đã được gán tối đa 3 xe.`);
 
     const docs = { inspectionExpiry: d.inspectionExpiry, insuranceExpiry: d.insuranceExpiry, permitExpiry: d.permitExpiry };
     if (vehicleSheet.mode === 'EDIT') {
@@ -4390,11 +4404,11 @@ function App() {
       return;
     }
     if (driverSheet.mode === 'EDIT') {
-      setPartnerDrivers((prev) => prev.map((x) => (x.id === d.id ? { ...x, name: d.name.trim(), phone, licenseClass: d.licenseClass, licenseExpiry: d.licenseExpiry } : x)));
+      setPartnerDrivers((prev) => prev.map((x) => (x.id === d.id ? { ...x, name: d.name.trim(), phone, licenseClass: d.licenseClass, licenseExpiry: d.licenseExpiry, licensePhoto: d.licensePhoto || '' } : x)));
       setPartnerFleet((prev) => prev.map((v) => (v.driverId === d.id ? { ...v, driverAssigned: d.name.trim() } : v)));
     } else {
       setPartnerDrivers((prev) => [
-        { id: `drv-${Date.now()}`, name: d.name.trim(), phone, licenseClass: d.licenseClass, licenseExpiry: d.licenseExpiry },
+        { id: `drv-${Date.now()}`, name: d.name.trim(), phone, licenseClass: d.licenseClass, licenseExpiry: d.licenseExpiry, licensePhoto: d.licensePhoto || '' },
         ...prev,
       ]);
     }
@@ -4403,9 +4417,9 @@ function App() {
   };
 
   const handleDeleteDriver = (drv) => {
-    const assigned = partnerFleet.find((v) => v.driverId === drv.id);
-    if (assigned) {
-      notify(`${drv.name} đang lái xe ${assigned.licensePlate}. Hãy đổi tài xế ở xe đó trước khi xóa.`);
+    const assigned = partnerFleet.filter((v) => v.driverId === drv.id);
+    if (assigned.length) {
+      notify(`${drv.name} đang lái ${assigned.map((v) => v.licensePlate).join(', ')}. Hãy đổi tài xế ở các xe đó trước khi xóa.`);
       setConfirmDelete(null);
       return;
     }
@@ -6261,7 +6275,7 @@ IV. XÁC NHẬN ĐIỆN TỬ
             {garageView === 'DRIVERS' && (
               <div className="space-y-2.5">
                 {partnerDrivers.map((drv) => {
-                  const assigned = partnerFleet.find((v) => v.driverId === drv.id);
+                  const assigned = partnerFleet.filter((v) => v.driverId === drv.id);
                   const d = daysUntil(drv.licenseExpiry);
                   const askDelete = confirmDelete && confirmDelete.kind === 'DRV' && confirmDelete.id === drv.id;
                   return (
@@ -6277,7 +6291,9 @@ IV. XÁC NHẬN ĐIỆN TỬ
                             <Phone className="w-3 h-3" /> {drv.phone}
                           </a>
                           <div className="text-[11px] text-slate-500 truncate">
-                            {assigned ? `Đang lái: ${assigned.brandModel} • ${assigned.licensePlate}` : 'Chưa gán xe'}
+                            {assigned.length
+                              ? `Đang lái ${assigned.length}/3 xe: ${assigned.map((v) => v.licensePlate).join(', ')}`
+                              : 'Chưa gán xe'}
                           </div>
                         </div>
                         <span
@@ -10572,19 +10588,30 @@ IV. XÁC NHẬN ĐIỆN TỬ
               >
                 <option value="">— Chọn tài xế —</option>
                 {partnerDrivers.map((drv) => {
-                  const other = partnerFleet.find((v) => v.driverId === drv.id && v.id !== vehicleSheet.draft.id);
+                  const assignedCount = partnerFleet.filter(
+                    (v) => v.driverId === drv.id && v.id !== vehicleSheet.draft.id
+                  ).length;
                   const expired = daysUntil(drv.licenseExpiry) < 0;
                   const lowClass = !licenseCovers(drv.licenseClass, Number(vehicleSheet.draft.seats));
-                  const note = expired ? ' • bằng hết hạn' : lowClass ? ' • không đủ hạng bằng' : other ? ` • đang lái ${other.licensePlate}` : '';
+                  const atCapacity = assignedCount >= 3;
+                  const note = expired
+                    ? ' • bằng hết hạn'
+                    : lowClass
+                    ? ' • không đủ hạng bằng'
+                    : atCapacity
+                    ? ' • đã đủ 3 xe'
+                    : assignedCount
+                    ? ` • đang lái ${assignedCount} xe`
+                    : '';
                   return (
-                    <option key={drv.id} value={drv.id} disabled={expired || lowClass || !!other}>
+                    <option key={drv.id} value={drv.id} disabled={expired || lowClass || atCapacity}>
                       {drv.name} (hạng {drv.licenseClass}){note}
                     </option>
                   );
                 })}
               </select>
               <p className="text-[10px] text-slate-500">
-                Xe {vehicleSheet.draft.seats} chỗ cần bằng hạng {requiredLicenseClass(Number(vehicleSheet.draft.seats))} trở lên (theo Luật Trật tự, an toàn giao thông đường bộ 2024 — hãy đối chiếu quy định hiện hành).
+                Tài xế có thể phụ trách tối đa 3 xe. Xe {vehicleSheet.draft.seats} chỗ cần bằng hạng {requiredLicenseClass(Number(vehicleSheet.draft.seats))} trở lên.
               </p>
             </div>
 
@@ -10659,6 +10686,32 @@ IV. XÁC NHẬN ĐIỆN TỬ
                   className="w-full border border-slate-300 rounded-lg px-2 py-2"
                 />
               </label>
+            </div>
+            <div className="space-y-1">
+              <span className="block text-xs font-bold text-slate-600">Ảnh bằng lái</span>
+              <label className="flex items-center gap-3 rounded-xl border border-slate-200 p-2">
+                <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100">
+                  {driverSheet.draft.licensePhoto ? (
+                    <img src={driverSheet.draft.licensePhoto} alt="Ảnh bằng lái tài xế" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="px-1 text-center text-[10px] font-semibold text-slate-500">Chưa có ảnh</span>
+                  )}
+                </div>
+                <span className="text-xs font-bold text-sky-800">Chụp ảnh hoặc chọn từ thiết bị</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(event) => {
+                    const file = event.target.files && event.target.files[0];
+                    event.target.value = '';
+                    void handleDriverLicensePhotoUpload(file);
+                  }}
+                  className="sr-only"
+                  aria-label="Chụp hoặc tải ảnh bằng lái"
+                />
+              </label>
+              <p className="text-[10px] text-slate-500">Ảnh JPG, PNG hoặc WebP (tối đa 15 MB), được nén và lưu trong phiên demo.</p>
             </div>
             <p className="text-[10px] text-slate-500">
               Ảnh khuôn mặt tài xế sẽ lấy từ hồ sơ xác thực; hiện đang dùng avatar minh họa.

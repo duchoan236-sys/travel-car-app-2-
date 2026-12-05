@@ -9,6 +9,23 @@ export interface LocationSearchResult {
 const NOMINATIM_ENDPOINT = 'https://nominatim.openstreetmap.org/search';
 const nominatimCache = new Map<string, LocationSearchResult[]>();
 let lastNominatimRequestAt = 0;
+let nominatimRequestQueue = Promise.resolve();
+
+function waitForDelay(delayMs: number, signal?: AbortSignal) {
+  if (delayMs <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', handleAbort);
+      resolve();
+    }, delayMs);
+    const handleAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
+    };
+    if (signal?.aborted) handleAbort();
+    else signal?.addEventListener('abort', handleAbort, { once: true });
+  });
+}
 
 const ARCHIPELAGO_SEARCHES = [
   {
@@ -59,41 +76,50 @@ export async function searchOpenStreetMapAddress(
     return [result];
   }
 
-  const delayMs = 1000 - (Date.now() - lastNominatimRequestAt);
-  if (delayMs > 0) {
-    throw new Error(`Để tôn trọng giới hạn tìm kiếm miễn phí, vui lòng đợi ${Math.ceil(delayMs / 1000)} giây rồi thử lại.`);
+  const previousRequest = nominatimRequestQueue;
+  let releaseRequest: () => void = () => {};
+  nominatimRequestQueue = new Promise<void>((resolve) => {
+    releaseRequest = resolve;
+  });
+  await previousRequest;
+
+  try {
+    if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+    await waitForDelay(Math.max(0, 1000 - (Date.now() - lastNominatimRequestAt)), signal);
+    if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+
+    const url = new URL(NOMINATIM_ENDPOINT);
+    url.searchParams.set('format', 'jsonv2');
+    url.searchParams.set('addressdetails', '0');
+    url.searchParams.set('limit', '5');
+    url.searchParams.set('accept-language', 'vi');
+    url.searchParams.set('q', searchText);
+    lastNominatimRequestAt = Date.now();
+
+    const response = await fetch(url.toString(), {
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    if (!response.ok) throw new Error(`Tìm kiếm địa điểm thất bại (HTTP ${response.status}).`);
+
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) throw new Error('Dịch vụ tìm kiếm trả về dữ liệu không hợp lệ.');
+    const results = payload.filter((result): result is LocationSearchResult => {
+      if (!result || typeof result !== 'object') return false;
+      return (
+        'display_name' in result &&
+        typeof result.display_name === 'string' &&
+        'lat' in result &&
+        typeof result.lat === 'string' &&
+        'lon' in result &&
+        typeof result.lon === 'string' &&
+        'place_id' in result &&
+        typeof result.place_id === 'number'
+      );
+    });
+    nominatimCache.set(cacheKey, results);
+    return results;
+  } finally {
+    releaseRequest();
   }
-
-  lastNominatimRequestAt = Date.now();
-  const url = new URL(NOMINATIM_ENDPOINT);
-  url.searchParams.set('format', 'jsonv2');
-  url.searchParams.set('addressdetails', '0');
-  url.searchParams.set('limit', '5');
-  url.searchParams.set('countrycodes', 'vn');
-  url.searchParams.set('accept-language', 'vi');
-  url.searchParams.set('q', searchText);
-
-  const response = await fetch(url.toString(), {
-    headers: { Accept: 'application/json' },
-    signal,
-  });
-  if (!response.ok) throw new Error(`Tìm kiếm địa điểm thất bại (HTTP ${response.status}).`);
-
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload)) throw new Error('Dịch vụ tìm kiếm trả về dữ liệu không hợp lệ.');
-  const results = payload.filter((result): result is LocationSearchResult => {
-    if (!result || typeof result !== 'object') return false;
-    return (
-      'display_name' in result &&
-      typeof result.display_name === 'string' &&
-      'lat' in result &&
-      typeof result.lat === 'string' &&
-      'lon' in result &&
-      typeof result.lon === 'string' &&
-      'place_id' in result &&
-      typeof result.place_id === 'number'
-    );
-  });
-  nominatimCache.set(cacheKey, results);
-  return results;
 }

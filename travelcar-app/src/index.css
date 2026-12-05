@@ -31,6 +31,12 @@ textarea {
   font: inherit;
 }
 
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select,
+textarea {
+  color: #000;
+}
+
 button {
   -webkit-tap-highlight-color: transparent;
 }
