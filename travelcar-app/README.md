@@ -19,6 +19,14 @@ Lưu ý: camera, Face ID (WebAuthn) chỉ hoạt động trên localhost hoặc 
 
 Trang Ví có luồng nạp tiền mô phỏng, lựa chọn một số ngân hàng Việt Nam, thẻ NAPAS/Visa/Mastercard/JCB và ví MoMo/ZaloPay/VNPay. Biểu mẫu thẻ có tên chủ thẻ, số thẻ, ngày hết hạn và CVV để thử giao diện; **chỉ dùng dữ liệu thẻ thử, tuyệt đối không nhập thẻ thật**. Bản hiện tại không kết nối ngân hàng và không thu/trừ tiền thật. Số thẻ/CVV chỉ được xử lý tạm trong trình duyệt rồi xóa khi thêm; không gửi đi hoặc lưu. Danh sách chỉ giữ tên, ngân hàng, mạng thẻ, 4 số cuối và ngày hết hạn trong phiên. Để nhận thanh toán thật cần dùng trang/ô thanh toán bảo mật của nhà cung cấp và xác thực giao dịch ở máy chủ, không đặt khóa bí mật trong ứng dụng web.
 
+### Migration ví và quyết toán PostgreSQL/Supabase
+
+Migration `supabase/migrations/20261204231500_wallets_bookings.sql` tạo các bảng ví, đặt xe và sổ cái, đồng thời quyết toán phí sàn trong cùng giao dịch khi trạng thái chuyến được cập nhật sang `COMPLETED`. Quyết toán online bị từ chối nếu thanh toán chưa được xác nhận `PAID`; phí chuyến tiền mặt bị từ chối nếu vượt hạn mức tín dụng của ví tài xế.
+
+Áp dụng SQL trong Supabase SQL Editor, hoặc chép migration vào dự án Supabase đã khởi tạo và liên kết CLI rồi chạy `supabase db push`. Trước khi hoàn tất chuyến, backend cần khởi tạo ví tài xế và ví nền tảng (`owner_id = 'PLATFORM_TRAVEL_CAR'`). RLS chỉ cho người dùng đã xác thực đọc dữ liệu của chính họ; thao tác ghi và cập nhật trạng thái hoàn tất cần thực hiện từ backend tin cậy bằng `service_role`. **Không đưa khóa `service_role` vào ứng dụng trình duyệt.**
+
+Ứng dụng hiện vẫn là bản demo và chưa kết nối các bảng PostgreSQL/Supabase này; migration chỉ chuẩn bị cấu trúc và nghiệp vụ ở backend, chưa bật thu tiền hoặc cập nhật ví trong giao diện.
+
 ## Ảnh xe thực tế
 
 Trong **App Nhà Xe & Tài Xế > Gara > Xe**, chọn **Thêm xe** hoặc **Sửa** để tải ảnh xe thực tế, ngoại thất và nội thất. Ảnh JPG, PNG, WebP được nén trước khi hiển thị trong hồ sơ báo giá cho khách.
@@ -27,7 +35,7 @@ Trong **App Nhà Xe & Tài Xế > Gara > Xe**, chọn **Thêm xe** hoặc **Sử
 
 ## Bản đồ miễn phí và chia sẻ GPS trực tiếp
 
-Ứng dụng dùng Leaflet với bản đồ nền OpenStreetMap, tìm kiếm địa điểm qua Nominatim và tuyến đường qua OSRM. Các dịch vụ bản đồ công khai này không yêu cầu Google API key hoặc bật billing.
+Ứng dụng dùng MapLibre GL JS với bản đồ nền OpenStreetMap, tìm kiếm địa điểm qua Nominatim và tuyến đường qua OSRM. Các dịch vụ bản đồ công khai này không yêu cầu Google API key hoặc bật billing.
 
 1. Nếu chưa có `.env.local`, chạy `if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }` trong PowerShell và điền cấu hình Firebase Web App nếu cần chia sẻ vị trí giữa các thiết bị. Không commit `.env.local`.
 2. Trong Firebase Console, bật Authentication > Anonymous, tạo Realtime Database, rồi áp dụng quy tắc từ `database.rules.json`.

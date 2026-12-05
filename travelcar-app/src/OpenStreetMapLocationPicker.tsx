@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import L from 'leaflet';
+import { Map, NavigationControl, type Map as MapLibreMap, type Marker, type MapMouseEvent } from 'maplibre-gl';
 import { LocateFixed } from 'lucide-react';
-import 'leaflet/dist/leaflet.css';
 import { parseSharedCoordinates } from './coordinateParser';
 import { searchOpenStreetMapAddress, type LocationSearchResult } from './locationSearch';
+import { OSM_RASTER_STYLE, createMapMarker } from './mapLibre';
 
 export interface SelectedMapLocation {
   name: string;
@@ -25,8 +25,8 @@ export default function OpenStreetMapLocationPicker({
   onSelect,
 }: OpenStreetMapLocationPickerProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const markerRef = useRef<L.CircleMarker | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const markerRef = useRef<Marker | null>(null);
   const searchControllerRef = useRef<AbortController | null>(null);
   const componentMountedRef = useRef(true);
   const [selectedLocation, setSelectedLocation] = useState(initialLocation);
@@ -48,39 +48,30 @@ export default function OpenStreetMapLocationPicker({
 
   useEffect(() => {
     if (!mapContainerRef.current) return undefined;
-    let map: L.Map | null = null;
+    let map: MapLibreMap | null = null;
     let invalidateTimer: number | undefined;
     try {
-      map = L.map(mapContainerRef.current, {
-        zoomControl: true,
+      map = new Map({
+        container: mapContainerRef.current,
+        style: OSM_RASTER_STYLE,
+        center: [initialLocation.lng, initialLocation.lat],
+        zoom: 14,
         attributionControl: true,
-        scrollWheelZoom: true,
-      }).setView([initialLocation.lat, initialLocation.lng], 14);
+      });
       mapRef.current = map;
-      const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
-      }).addTo(map);
-      tileLayer.on('tileerror', () => {
+      map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
+      map.on('error', () => {
         setTileError('Bản đồ nền không tải được; bạn vẫn có thể chọn kết quả tìm kiếm.');
       });
-      const marker = L.circleMarker([initialLocation.lat, initialLocation.lng], {
-        radius: 9,
-        color: '#ffffff',
-        weight: 3,
-        fillColor: '#0284c7',
-        fillOpacity: 1,
-      }).addTo(map);
-      marker.bindTooltip(initialLocation.name);
+      const marker = createMapMarker(map, initialLocation.lng, initialLocation.lat, initialLocation.name, '#0284c7');
       setMapError('');
       setTileError('');
 
-      const handleMapClick = (event: L.LeafletMouseEvent) => {
-        const { lat, lng } = event.latlng;
+      const handleMapClick = (event: MapMouseEvent) => {
+        const { lat, lng } = event.lngLat;
         const name = `Tọa độ ${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-        marker.setLatLng([lat, lng]);
-        marker.setTooltipContent(name);
+        marker.setLngLat([lng, lat]);
+        marker.getPopup()?.setText(name);
         setSelectedLocation({ name, lat, lng });
         setSearchResults([]);
         setSearchError('');
@@ -88,7 +79,7 @@ export default function OpenStreetMapLocationPicker({
       };
       map.on('click', handleMapClick);
       markerRef.current = marker;
-      invalidateTimer = window.setTimeout(() => map?.invalidateSize(), 0);
+      invalidateTimer = window.setTimeout(() => map?.resize(), 0);
 
       return () => {
         if (invalidateTimer !== undefined) window.clearTimeout(invalidateTimer);
@@ -107,9 +98,9 @@ export default function OpenStreetMapLocationPicker({
   }, [initialLocation.lat, initialLocation.lng, initialLocation.name]);
 
   const selectLocation = (location: SelectedMapLocation, zoom = 16) => {
-    markerRef.current?.setLatLng([location.lat, location.lng]);
-    markerRef.current?.setTooltipContent(location.name);
-    mapRef.current?.setView([location.lat, location.lng], zoom);
+    markerRef.current?.setLngLat([location.lng, location.lat]);
+    markerRef.current?.getPopup()?.setText(location.name);
+    mapRef.current?.flyTo({ center: [location.lng, location.lat], zoom });
     setSelectedLocation(location);
     setSearchResults([]);
     setSearchError('');
@@ -293,7 +284,7 @@ export default function OpenStreetMapLocationPicker({
             </span>
           </div>
           <p className="text-[10px] text-slate-500">
-            Bản đồ © OpenStreetMap contributors • Tìm kiếm miễn phí qua Nominatim, vui lòng tìm thủ công và tối đa 1 lần/giây.
+            Bản đồ © OpenStreetMap contributors • Tìm kiếm qua Nominatim; ứng dụng tự giãn cách yêu cầu để tôn trọng giới hạn dịch vụ.
           </p>
         </div>
 
